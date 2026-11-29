@@ -934,7 +934,6 @@
       <label id="lockLabel2">Confirm passcode</label>
       <input type="password" id="lockPass2" class="mono" autocomplete="off">
     </div>
-    <label class="check-row" id="lockNewCodeRow" style="display:none;margin:2px 0 12px"><input type="checkbox" id="lockNewCode"> Also create a new recovery code</label>
     <div class="lock-error" id="lockError"></div>
     <button class="btn primary" id="lockSubmit" style="width:100%">Set passcode &amp; continue</button>
     <button class="lock-link" id="lockForgotLink">Forgot passcode?</button>
@@ -1480,8 +1479,6 @@ function showLockScreen(mode) {
 
   show('lockRecField', mode === 'recover');
   show('lockConfirmField', mode !== 'unlock');
-  show('lockNewCodeRow', mode === 'recover', 'flex');
-  $('lockNewCode').checked = false;
   show('lockForgotLink', mode === 'unlock' && hasKeyring, 'inline-block');
   show('lockBackLink', mode === 'recover', 'inline-block');
 
@@ -1636,18 +1633,12 @@ async function doRecover(code, pass1, pass2, errorEl) {
   try { await loadAllData(dek); }
   catch (e) { errorEl.textContent = "Couldn't read your saved data."; return; }
 
-  let newRing = await rewrapPasscode(ring, dek, pass1);
-  let newCode = null;
-  if (document.getElementById('lockNewCode').checked) {
-    newCode = generateRecoveryCode();
-    newRing = await rewrapRecovery(newRing, dek, newCode);
-  }
+  const newRing = await rewrapPasscode(ring, dek, pass1);
   if (!await saveKeyring(newRing)) {
     cryptoKey = null; calls = []; profile = null; quietDays = [];
     errorEl.textContent = "Couldn't save the new passcode. Nothing was changed; try again.";
     return;
   }
-  pendingRecoveryCode = newCode; // shown after unlocking when a new code was requested
   finishUnlock();
 }
 
