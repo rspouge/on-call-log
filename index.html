@@ -1101,7 +1101,7 @@
     <div class="guide-p">When attending the hospital, service time is from leaving home to returning home.</div>
 
     <div class="guide-h">Minimum charges</div>
-    <div class="guide-p"><b>Clinical consultations:</b> a minimum 1 unit service charge applies after 22:00 Monday to Friday, and after 18:00 on Saturday and Sunday. Public holidays have a minimum 1 unit service charge as per weekends.</div>
+    <div class="guide-p"><b>Calls:</b> a minimum 1 unit service charge applies to any call, whatever the call type, after 22:00 Monday to Friday, and after 18:00 on Saturday and Sunday. Public holidays have a minimum 1 unit service charge as per weekends.</div>
     <div class="guide-p"><b>Call-outs requiring an IR to attend ACH:</b> minimum 1 unit service charge on weekdays, and 2 units on weekends and public holidays.</div>
     <div class="guide-p"><b>All other times:</b> service delivery is pro rata of the unit rate for the time spent providing the IR clinical service.</div>
 
@@ -2765,7 +2765,7 @@ function csvEscape(val) {
 
 /* Remuneration units: Mon-Thu 1 allowance + 1/hour; Fri, Sat, Sun & public holidays 2 allowance per on-call day + 2/hour. */
 const UNIT_VALUE = 445; // dollars per unit
-const UNIT_RULES_TEXT = 'Mon-Thu: 1 unit on-call allowance + 1 unit per hour. Fri, Sat, Sun & public holidays: 2 unit allowance per day + 2 units per hour. Clinical consultations after 22:00 Mon-Fri, or after 18:00 Sat, Sun & public holidays: minimum 1 unit service charge for the night (not per call).';
+const UNIT_RULES_TEXT = 'Mon-Thu: 1 unit on-call allowance + 1 unit per hour. Fri, Sat, Sun & public holidays: 2 unit allowance per day + 2 units per hour. Any call after 22:00 Mon-Fri, or after 18:00 Sat, Sun & public holidays: minimum 1 unit service charge for the night (not per call).';
 function unitRateFor(dateStr) {
   if (holidayName(dateStr)) return 2;
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -2773,9 +2773,8 @@ function unitRateFor(dateStr) {
   return (dow >= 1 && dow <= 4) ? 1 : 2;
 }
 function round2(n) { return Math.round(n * 100) / 100; }
-/* Minimum 1 unit service charge for the night (not per call) when it includes a clinical consultation: Mon-Fri on-call days after 22:00, Sat, Sun & public holidays after 18:00 (including after midnight, up to 07:30). */
+/* Minimum 1 unit service charge for the night (not per call) when it includes a call, whatever the call type (or none): Mon-Fri on-call days after 22:00, Sat, Sun & public holidays after 18:00 (including after midnight, up to 07:30). */
 function minChargeApplies(c, dateStr) {
-  if (!c.type || c.type.indexOf('Clinical Consultation') !== 0) return false;
   const t = timeToMin(c.time);
   if (t === null) return false;
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -2817,7 +2816,7 @@ function buildExportData(fromDate, toDate) {
     const callUnits = dayCalls.map(c => round2((c.durationMinutes || 0) / 60 * rate));
     const callNotes = dayCalls.map(() => '');
     const baseService = round2(callUnits.reduce((a, b) => a + b, 0));
-    // Minimum 1 unit service for the night if there was a qualifying clinical consultation and the total is under 1
+    // Minimum 1 unit service for the night if there was a qualifying call and the total is under 1
     const minApplied = dayCalls.some(c => minChargeApplies(c, date)) && baseService < 1;
     const service = minApplied ? 1 : baseService;
     const dt = new Date(y, m - 1, d);
