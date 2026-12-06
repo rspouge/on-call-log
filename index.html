@@ -2806,7 +2806,7 @@ function csvEscape(val) {
 
 /* Remuneration units: Mon-Thu 1 allowance + 1/hour; Fri, Sat, Sun & public holidays 2 allowance per on-call day + 2/hour. */
 const UNIT_VALUE = 445; // dollars per unit
-const UNIT_RULES_TEXT = 'Mon-Thu: 1 unit on-call allowance + 1 unit per hour. Fri, Sat, Sun & public holidays: 2 unit allowance per day + 2 units per hour. Any call after 22:00 Mon-Fri, or after 18:00 Sat, Sun & public holidays: minimum 1 unit service charge for the night (not per call).';
+const UNIT_RULES_TEXT = 'Mon-Thu: 1 unit on-call allowance + 1 unit per hour. Fri, Sat, Sun & public holidays: 2 unit allowance per day + 2 units per hour. Any call after 22:00 Mon-Fri, or after 18:00 Sat, Sun & public holidays: minimum 1 unit service charge for the night (not per call). Where calls or procedures overlap, the overlapping time is only counted once.';
 function unitRateFor(dateStr) {
   if (holidayName(dateStr)) return 2;
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -2851,11 +2851,31 @@ function buildExportData(fromDate, toDate) {
     const [y, m, d] = date.split('-').map(Number);
     const shiftKey = (t) => { const m = timeToMin(t) || 0; return m < 450 ? m + 1440 : m; }; // before 07:30 = end of the on-call night
     const dayCalls = (grouped[date] || []).slice().sort((a, b) => shiftKey(a.time) - shiftKey(b.time));
-    const minutes = dayCalls.reduce((s, c) => s + (c.durationMinutes || 0), 0);
     const rate = unitRateFor(date);
     const allowance = rate;
-    const callUnits = dayCalls.map(c => round2((c.durationMinutes || 0) / 60 * rate));
+    // Overlapping calls: time already covered by an earlier call or procedure is only counted once.
+    const ordered = dayCalls.map((c, i) => { const st = shiftKey(c.time); return { i, st, en: st + (c.durationMinutes || 0), dur: c.durationMinutes || 0 }; })
+      .sort((a, b) => a.st - b.st || b.dur - a.dur || a.i - b.i);
+    const counted = new Array(dayCalls.length).fill(0);
     const callNotes = dayCalls.map(() => '');
+    let covered = []; // merged [start, end] blocks already counted
+    ordered.forEach(o => {
+      let overlap = 0;
+      covered.forEach(b => { overlap += Math.max(0, Math.min(o.en, b[1]) - Math.max(o.st, b[0])); });
+      counted[o.i] = o.dur - overlap;
+      if (overlap > 0) callNotes[o.i] = counted[o.i] > 0 ? `Overlaps another call: ${round2(counted[o.i] / 60)} h counted` : 'Overlaps another call: no additional time counted';
+      if (o.dur > 0) {
+        const merged = []; let cur = [o.st, o.en];
+        covered.concat([cur]).sort((a, b) => a[0] - b[0]).forEach(b => {
+          if (merged.length && b[0] <= merged[merged.length - 1][1]) merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], b[1]);
+          else merged.push(b.slice());
+        });
+        covered = merged;
+      }
+    });
+    const minutes = counted.reduce((a, b) => a + b, 0);
+    const hasOverlap = counted.some((m, i) => m < (dayCalls[i].durationMinutes || 0));
+    const callUnits = counted.map(m => round2(m / 60 * rate));
     const baseService = round2(callUnits.reduce((a, b) => a + b, 0));
     // Minimum 1 unit service for the night if there was a qualifying call and the total is under 1
     const minApplied = dayCalls.some(c => minChargeApplies(c, date)) && baseService < 1;
@@ -2870,7 +2890,7 @@ function buildExportData(fromDate, toDate) {
       calls: dayCalls,
       minutes,
       holiday: holidayName(date),
-      rate, allowance, service, weekKey, callUnits, callNotes, minApplied
+      rate, allowance, service, weekKey, callUnits, callNotes, minApplied, hasOverlap
     });
     mo.calls += dayCalls.length;
     mo.minutes += minutes;
@@ -2942,7 +2962,7 @@ function exportCSV(months, suffix) {
         rows.push([mo.label, day.date, day.dayName, c.time, callEndTime(c), c.label || '', c.type || '', c.reason || '', round2((c.durationMinutes || 0) / 60), day.holiday, day.rate, '', day.callUnits[ci], '', day.callNotes[ci]]);
       });
       if (!day.calls.length) rows.push([mo.label, day.date, day.dayName, '', '', 'On call - no calls received', '', '', 0, day.holiday, day.rate, '', '', '']);
-      rows.push(['', day.date, day.dayName, '', '', `${day.calls.length} call${day.calls.length === 1 ? '' : 's'} — day total`, '', '', round2(day.minutes / 60), day.holiday, day.rate, day.allowance, day.service, round2(day.allowance + day.service), day.minApplied ? 'Minimum 1 unit service applied' : '']);
+      rows.push(['', day.date, day.dayName, '', '', `${day.calls.length} call${day.calls.length === 1 ? '' : 's'} — day total`, '', '', round2(day.minutes / 60), day.holiday, day.rate, day.allowance, day.service, round2(day.allowance + day.service), [day.minApplied ? 'Minimum 1 unit service applied' : '', day.hasOverlap ? 'Overlapping calls counted once' : ''].filter(Boolean).join('; ')]);
       if (months.showWeeks && day.weekEnd) {
         const w = mo.weeks[day.weekKey];
         rows.push(['', '', '', '', '', `${w.label}: ${w.calls} call${w.calls === 1 ? '' : 's'} — week total`, '', '', round2(w.minutes / 60), '', '', w.allowance, w.service, round2(w.allowance + w.service)]);
@@ -3074,7 +3094,7 @@ function exportXLSX(months, suffix) {
         ]);
       });
       const units = round2(day.allowance + day.service);
-      const label = `Day total: ${day.calls.length ? day.calls.length + ' call' + (day.calls.length === 1 ? '' : 's') : 'no calls'} · includes ${day.allowance} unit${day.allowance === 1 ? '' : 's'} on-call allowance${day.minApplied ? ' · minimum 1 unit service applied' : ''}`;
+      const label = `Day total: ${day.calls.length ? day.calls.length + ' call' + (day.calls.length === 1 ? '' : 's') : 'no calls'} · includes ${day.allowance} unit${day.allowance === 1 ? '' : 's'} on-call allowance${day.minApplied ? ' · minimum 1 unit service applied' : ''}${day.hasOverlap ? ' · overlapping calls counted once' : ''}`;
       const tot = band(label, 4);
       tot[6] = xcell(6, r, round2(day.minutes / 60), 12, 'n');
       tot[7] = xcell(7, r, units, 12, 'n');
@@ -3139,7 +3159,7 @@ function exportXLSX(months, suffix) {
   const weekRow = (label, units, st, stN, stM) => addSub([xcell(0, r3, label, st), xcell(1, r3, round2(units), stN, 'n'), xcell(2, r3, round2(units * UNIT_VALUE), stM, 'n'), xcell(3, r3, '', st)]);
   allDays.forEach((day, i) => {
     const units = day.allowance + day.service;
-    const notes = [day.holiday, day.minApplied ? 'Minimum 1 unit service applied' : ''].filter(Boolean).join('; ');
+    const notes = [day.holiday, day.minApplied ? 'Minimum 1 unit service applied' : '', day.hasOverlap ? 'Overlapping calls counted once' : ''].filter(Boolean).join('; ');
     addSub([
       xcell(0, r3, excelDate(day.date), 2, 'n'),
       xcell(1, r3, round2(units), 10, 'n'),
